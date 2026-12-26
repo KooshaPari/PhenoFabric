@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: 'Type "publish" to confirm (workflow will require environment approval regardless)'
+        description: 'Type "publish" to confirm a dispatch. Any other value fails the run before anything is built. Tag pushes do not set this input, so the check does not apply to them.'
         required: true
         default: ''
       version:
@@ -159,6 +159,45 @@ jobs:
           echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${RELEASE_VERSION}" >> "$GITHUB_OUTPUT"
           echo "docker_tag=${RELEASE_DOCKER_TAG}" >> "$GITHUB_OUTPUT"
+
+      # ── Version consistency ───────────────────────────────────────────
+      # A released binary must report the version it was released as. v0.1.7
+      # shipped binaries that answer `fabric --version` with "0.1.0": every
+      # binary prints env!("CARGO_PKG_VERSION") and [workspace.package] version
+      # was never bumped past 0.1.0. Verified 2026-10-30 by downloading the
+      # published v0.1.7 macOS-arm64 tarball and running all five binaries.
+      #
+      # It is not cosmetic. crates/fabric-terminal/src/self_update.rs compares
+      # env!("CARGO_PKG_VERSION") against the release tag with 'v' stripped, so
+      # it read 0.1.0 against 0.1.7, concluded an update was always available,
+      # and after updating still reported 0.1.0 - it could never converge.
+      #
+      # This gate is fail-closed and sits before the build, so a tag bumped
+      # without bumping Cargo.toml can never publish again.
+      #
+      # It checks the EFFECTIVE version of every released binary crate, not
+      # just [workspace.package]. The first version of this gate only compared
+      # the workspace version, which was a hole: three of the five released
+      # binaries do not inherit it.
+      #
+      #   fabric-cli        version = "0.1.0"          -> bin `fabric`
+      #   fabric-tui        version = "0.1.0"          -> bin `fabric-tui`
+      #   fabric-tray       version = "0.1.0"          -> bin `fabric-tray`
+      #   fabric-graph-cli  version.workspace = true   -> bin `fabric-graph-cli`
+      #   fabric-daemon     version.workspace = true   -> bin `fabric-daemon`
+      #
+      # So bumping only [workspace.package] to 0.1.8 would have made this gate
+      # PASS while three of the five binaries still reported 0.1.0 - the exact
+      # bug the gate exists to prevent. cargo metadata resolves inheritance and
+      # hardcoded versions into the value each crate actually compiles with,
+      # so that is what the gate compares.
+      - name: Verify every released binary reports the release version
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          scripts/check-release-version.sh "$RELEASE_VERSION"
 
       - name: Build release binaries
         shell: bash
@@ -552,8 +591,37 @@ jobs:
           fi
           for installer in "${installers[@]}"; do
             [ -f "$installer" ] || continue
-            sha256sum "$installer" > "${installer}.sha256"
-            cat "${installer}.sha256"
+            # The sidecar must name the file the way a user will see it
+            # in the release: the bare filename, e.g.
+            # "phenotype-fabric-gui-windows-x64.msi".
+            #
+            # `sha256sum` escapes a filename that contains a backslash by
+            # prefixing the WHOLE OUTPUT LINE with "\". On the Windows
+            # runner, $STAGE is "${RUNNER_TEMP}/gui-artifacts" =
+            # "D:\a\_temp\gui-artifacts", so the absolute path contains
+            # backslashes and the sidecar came out as:
+            #
+            #     \a9179aaa7a819946b0388a65148d79bb6c...  phenotype-fabric-gui-windows-x64.exe
+            #
+            # The leading backslash lands on the DIGEST field, so every
+            # comparison against it failed -- the release was refused for
+            # two Windows installers whose bytes were perfectly fine. The
+            # v0.1.7 republish run 40243421768 died exactly there, after
+            # the Docker manifest push and the required-asset gate had
+            # both succeeded.
+            #
+            # Computing the digest from INSIDE the directory with a
+            # relative name produces a sidecar with no backslash at all:
+            #
+            #     a9179aaa7a819946b0388a65148d79bb6c...  phenotype-fabric-gui-windows-x64.exe
+            #
+            # which is what `sha256sum -c` expects.
+            (
+              cd "$STAGE"
+              base="$(basename "$installer")"
+              sha256sum "$base" > "${base}.sha256"
+              cat "${base}.sha256"
+            )
           done
           # CLI names its single sidecar `checksum`; the GUI job has
           # several, so point at the directory that holds them.
@@ -600,6 +668,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # A dispatch must state its intent explicitly.
+      #
+      # The `confirm` input used to be declared and never read: a dispatch
+      # with `confirm=publish`, `confirm=no`, or an empty string all ran
+      # identically, so the input only decorated the UI while its own
+      # description claimed an approval step that did not exist (the
+      # `production` environment has no protection rules). This job is a
+      # dependency of every publishing job (`docker`, `github-release`), so
+      # failing here means nothing gets published.
+      - name: Require explicit publish confirmation
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "publish" ]; then
+            echo "::error::workflow_dispatch requires confirm=publish, got '${CONFIRM}'. Refusing to publish."
+            exit 1
+          fi
+          echo "Publish confirmed."
+
       - uses: actions/checkout@v7
 
       - name: Compute build identity
@@ -900,7 +988,15 @@ jobs:
       - name: Assert required release assets are present
         shell: bash
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          # The RESOLVED tag, not `github.ref_name`. On a
+          # workflow_dispatch run `github.ref_name` is the branch name
+          # ("main"), so this gate looked for
+          # "phenotype-fabric-main-linux-x86_64.tar.gz" while the build
+          # jobs had produced
+          # "phenotype-fabric-v0.1.7-linux-x86_64.tar.gz". Every asset
+          # was reported missing and the release was refused -- even
+          # though the artifacts were correct.
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
           missing=0
           for required in \
@@ -939,7 +1035,11 @@ jobs:
       - name: Verify every archive has a matching checksum
         shell: bash
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          # The RESOLVED tag, not `github.ref_name` -- same reason as the
+          # required-asset gate above. On a dispatch, `github.ref_name` is
+          # the branch ("main"), so this gate checked sidecars named for
+          # artifacts that do not exist.
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
           cd artifacts
           failed=0
@@ -1413,7 +1513,7 @@ jobs:
         # explicitly. The linux/amd64 image is genuinely native: the
         # `docker-build` job built it on an amd64 runner and verified
         # the binaries run there.
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
         with:
           platforms: arm64
 

@@ -108,6 +108,35 @@ jobs:
       - name: Test release version resolution fails closed
         run: bash scripts/acceptance/test_resolve_version.sh
 
+      # The release version must be resolved in exactly ONE place and
+      # never from the git ref. On a workflow_dispatch run the ref is a
+      # BRANCH, so `${GITHUB_REF#refs/tags/}` yields "refs/heads/main"
+      # and `github.ref_name` yields "main". Both became release names:
+      # run 40180377333 built and published every artifact correctly and
+      # was then refused by the required-asset gate, which looked for
+      # "phenotype-fabric-main-linux-x86_64.tar.gz" while the build had
+      # produced "phenotype-fabric-v0.1.7-linux-x86_64.tar.gz".
+      #
+      # This test proves the workflow has no ref-derived version left and
+      # that every job reading a version output resolves it itself.
+      - name: Test release version comes from one source, not the git ref
+        run: python3 program/scripts/test_release_version_source.py
+
+      # GNU coreutils' `sha256sum` prefixes its whole output line with a
+      # backslash when the filename contains one. The GUI job staged its
+      # installers under "${RUNNER_TEMP}/gui-artifacts", which on the
+      # Windows runner is "D:\a\_temp\gui-artifacts" -- an absolute path
+      # full of backslashes -- so the published sidecar's DIGEST field
+      # was backslash-prefixed and never matched the real bytes. The
+      # v0.1.7 republish run 40243421768 died there, after the Docker
+      # manifest push and the required-asset gate had both succeeded.
+      #
+      # This test extracts the real "Generate installer checksums" step
+      # out of release.yml and runs it against a fixture whose directory
+      # path contains a backslash -- the Windows situation exactly.
+      - name: Test release sidecars name the file, not a path
+        run: bash scripts/acceptance/test_release_sidecar_paths.sh
+
       # The release workflow declares its platforms twice: once in the
       # build matrix, and once in the fail-closed required-asset gate
       # that refuses to publish a release missing one. Nothing links the
@@ -124,6 +153,16 @@ jobs:
 
       - name: Validate MANIFEST matches file tree
         run: python3 program/scripts/check_manifest.py
+
+      - name: Validate GUI version literals match workspace version
+        run: python3 program/scripts/check_gui_versions.py
+
+      # The 2026-09-16 PII sweep (6840d4f) replaced repository owner segments
+      # with `<REDACTED>`. Where that value is interpolated into a URL the break
+      # is silent at rest and only fails when a user runs the code, which is how
+      # every documented installer stayed dead until v0.1.8.
+      - name: Validate no executable script names a redacted repository owner
+        run: python3 program/scripts/check_no_redacted_identifiers.py
 
   check-go:
     name: Go test (capprobe + checker + wire)
