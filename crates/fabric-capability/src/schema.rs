@@ -39,8 +39,8 @@ pub fn validate_descriptor<T: Serialize>(value: &T) -> Result<()> {
     let value_json = serde_json::to_value(value).map_err(|e| Error::Serde(e.to_string()))?;
 
     if let Err(e) = compiled.validate(&value_json) {
-        // jsonschema 0.27 returns a single ValidationError
-        let msg = format!("{}: {}", e.instance_path, e);
+        // jsonschema 0.61 exposes ValidationError::instance_path() as a method
+        let msg = format!("{}: {}", e.instance_path(), e);
         return Err(Error::Schema(msg));
     }
 
