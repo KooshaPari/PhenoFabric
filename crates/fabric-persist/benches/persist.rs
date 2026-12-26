@@ -1,10 +1,11 @@
 //! Criterion benchmarks for fabric-persist SQLite operations.
 
+use std::hint::black_box;
 use std::sync::Arc;
 use std::thread;
 
 use chrono::Utc;
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
 use fabric_graph::model::{
     CapabilityRef, Edge, EdgeId, IntentId, LinkMetrics, Node, NodeId, RoutePlan, RoutePlanId,
     RouteStep, Topology, TopologyEpoch, TopologyMeta, TrustLevel,

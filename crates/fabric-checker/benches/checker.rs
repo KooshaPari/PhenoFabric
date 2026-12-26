@@ -1,6 +1,6 @@
 //! Criterion benchmarks for fabric-checker admission checks.
 
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
 use fabric_capability::descriptor::CapabilityDescriptor;
 use fabric_capability::descriptor::{
     AcceleratorCapabilities, AudioCapabilities, AudioDevice, Capabilities, ComputeCapabilities,
@@ -9,6 +9,7 @@ use fabric_capability::descriptor::{
 };
 use fabric_checker::manifest::CheckerManifest;
 use fabric_checker::{check, run_all};
+use std::hint::black_box;
 use uuid::Uuid;
 
 /// Build a descriptor that should pass most checks (16 GiB RAM, 8 cores, 1 TiB SSD).

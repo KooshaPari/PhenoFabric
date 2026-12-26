@@ -2,12 +2,13 @@
 
 mod helpers;
 
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
 use fabric_graph::compile;
 use fabric_graph::failover::replan;
 use fabric_graph::model::NodeId;
 use fabric_graph::multihop::{builtin_stages, compile_multihop};
 use fabric_graph::negotiation::negotiate;
+use std::hint::black_box;
 
 // ---------------------------------------------------------------------------
 // Original benchmarks (compile at various scales)
