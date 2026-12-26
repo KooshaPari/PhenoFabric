@@ -1,7 +1,8 @@
 //! Criterion benchmarks for fabric-frame-transport encode/decode paths.
 
 use bytes::BytesMut;
-use criterion::{black_box, criterion_group, criterion_main, Criterion, Throughput};
+use std::hint::black_box;
+use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 use fabric_frame_transport::transport::{encode_wire, parse_message};
 use fabric_frame_transport::{
     Codec, FrameHeader, FrameMessage, MessageType, SessionInit, PROTOCOL_VERSION,

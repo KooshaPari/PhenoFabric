@@ -2,7 +2,8 @@
 
 mod helpers;
 
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use std::hint::black_box;
+use criterion::{criterion_group, criterion_main, Criterion};
 use fabric_graph::compile;
 use fabric_graph::failover::replan;
 use fabric_graph::model::NodeId;
